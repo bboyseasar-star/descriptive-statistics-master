@@ -1,0 +1,8 @@
+SPEC.md
+START_PROMPT.md
+LEGAL_REVIEW.md
+ANSWER_QA.md
+qa-seed-check.cjs
+.DS_Store
+.claude/
+node_modules/
