@@ -6,6 +6,8 @@
   const COURSE_ID = 'descriptive-statistics';
   const RNG_VERSION = 'mulberry32-v1';
   // [templateId, subskillTag, difficulty]
+  // Q7（階級値）と Q8（相対度数）は、同じセットで必ず一方が度数分布表、もう一方がヒストグラム（form）。
+  // reverse_median_range（中央値・範囲の逆算）は出題しない（2026-12-11 よしはるさん決定。沖縄の大問2で未出題）。生成のコードは残す。
   const SLOT_PLAN = [
     ['mean_raw', 'data.mean_raw', 1],
     ['median_odd', 'data.median', 1],
@@ -14,12 +16,16 @@
     ['freq_mean', 'data.discrete_frequency', 2],
     ['freq_mode_median', 'data.discrete_frequency', 2],
     ['grouped_class', 'data.grouped_median_class', 2],
+    ['rel_freq', 'data.relative_frequency', 2],
     ['reverse_mean', 'data.reverse', 2],
-    ['reverse_median_range', 'data.reverse', 3],
     ['transfer', 'data.transfer', 3]
   ];
-  const TAG_OF = Object.fromEntries(SLOT_PLAN.map(s => [s[0], [s[1], s[2]]]));
-  const coverageRequiredGroups = ['data.mean', 'data.median', 'data.discrete_frequency', 'data.grouped_median_class', 'data.reverse'];
+  // 出題しないテンプレートも makeProblem で作れるよう、タグはここで別に持つ
+  const TAG_OF = Object.assign(Object.fromEntries(SLOT_PLAN.map(s => [s[0], [s[1], s[2]]])), { reverse_median_range: ['data.reverse', 3] });
+  const coverageRequiredGroups = ['data.mean', 'data.median', 'data.discrete_frequency', 'data.grouped_median_class', 'data.relative_frequency', 'data.reverse'];
+  // 表とヒストグラムを切り替えるテンプレート
+  const FORM_TEMPLATES = ['grouped_class', 'rel_freq'];
+  const FORMS = ['table', 'histogram'];
 
   function hash32(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; }
   function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = (t + Math.imul(t ^ t >>> 7, 61 | t)) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -30,6 +36,8 @@
   function asc(a) { return a.slice().sort((x, y) => x - y); }
   // 10倍の整数 → 小数の文字列（例 65 → "6.5", 70 → "7"）
   function dec(t10) { const neg = t10 < 0, a = Math.abs(t10); const s = a % 10 === 0 ? String(a / 10) : `${Math.floor(a / 10)}.${a % 10}`; return neg ? '-' + s : s; }
+  // 100倍の整数 → 最も短い小数の文字列（例 20 → "0.2", 15 → "0.15", 5 → "0.05", 100 → "1"）。相対度数用
+  function dec2(t100) { const neg = t100 < 0, a = Math.abs(t100), i = Math.floor(a / 100), f = String(a % 100).padStart(2, '0').replace(/0+$/, ''); const s = f ? `${i}.${f}` : String(i); return neg ? '-' + s : s; }
   // 合計 / 個数 が小数第1位までで割り切れるときの t10。割り切れなければ null
   function meanT10(total, n) { return (total * 10) % n === 0 ? (total * 10) / n : null; }
   function medianT10(values) { const s = asc(values), n = s.length; return n % 2 ? s[(n - 1) / 2] * 10 : (s[n / 2 - 1] + s[n / 2]) * 5; }
@@ -264,8 +272,22 @@
     return null;
   }
 
-  function genGroupedClass(r) {
-    const c = pick(r, GROUP_CONTEXTS);
+  // 階級の資料の表示。form='table' は度数分布表、'histogram' はヒストグラム（main.js が SVG で描く）
+  function classDisplay(c, s0, w, freqs, form) {
+    const N = sum(freqs), lo = i => s0 + i * w;
+    if (form === 'histogram') {
+      return {
+        kind: 'histogram', axisLabel: c.head.split('（')[0], unit: c.unit, start: s0, width: w, freqs, total: N,
+        note: `ヒストグラムの階級の幅は${w}${c.unit}で、たとえば${lo(0)}${c.unit}以上${lo(1)}${c.unit}未満のように区切っています。`
+      };
+    }
+    return { kind: 'classTable', head: c.head, rows: freqs.map((f, i) => ({ label: `${lo(i)}以上${lo(i + 1)}未満`, f })), total: N };
+  }
+  // ヒストグラムの度数の読み方（ヒント・解説で使う）
+  const HIST_READ = '柱の高さがその階級の度数（人数）です。柱の上の辺から横に目盛りを読もう。';
+
+  function genGroupedClass(r, form) {
+    const c = pick(r, GROUP_CONTEXTS), hist = form === 'histogram';
     for (let t = 0; t < 600; t++) {
       const k = pick(r, [5, 6]), s0 = pick(r, c.starts), w = c.width;
       const freqs = Array.from({ length: k }, () => rint(r, 1, 9)), N = sum(freqs);
@@ -281,25 +303,75 @@
       const ans = mark10(ci);
       const wrongs = [freqs[ci] * 10, lo(ci) * 10, lo(ci + 1) * 10, mark10(modal), ...midRows.map(mark10), cum[ci] * 10];
       if (wrongs.includes(ans)) continue;
-      const rows = freqs.map((f, i) => ({ label: `${lo(i)}以上${lo(i + 1)}未満`, f }));
+      const label = i => hist ? `${lo(i)}${c.unit}以上${lo(i + 1)}${c.unit}未満` : `${lo(i)}以上${lo(i + 1)}未満`;
       const mis = [
         { t10: freqs[ci] * 10, code: 'DATA-FREQ', message: '答えるのは度数（人数）ではなく、階級値だよ。' },
         { t10: lo(ci) * 10, code: 'DATA-CLASS', message: '階級値は、階級のまん中の値だよ。（以上の値＋未満の値）÷2 で求めよう。' },
         { t10: lo(ci + 1) * 10, code: 'DATA-CLASS', message: '階級値は、階級のまん中の値だよ。（以上の値＋未満の値）÷2 で求めよう。' },
-        { t10: mark10(modal), code: 'DATA-WHICH', message: '度数がいちばん多い階級ではなく、真ん中の人が入る階級をさがそう。' },
-        ...midRows.map(i => ({ t10: mark10(i), code: 'DATA-FREQ', message: '表の真ん中の行ではなく、人数を数えて真ん中の人が入る階級をさがそう。' }))
+        { t10: mark10(modal), code: 'DATA-WHICH', message: `度数がいちばん多い階級${hist ? '（いちばん高い柱）' : ''}ではなく、真ん中の人が入る階級をさがそう。` },
+        ...midRows.map(i => ({ t10: mark10(i), code: 'DATA-FREQ', message: hist ? '横じくの真ん中の柱ではなく、人数を数えて真ん中の人が入る階級をさがそう。' : '表の真ん中の行ではなく、人数を数えて真ん中の人が入る階級をさがそう。' }))
       ];
       const rankText = ranks.length === 1 ? `${ranks[0]}番目` : `${ranks[0]}番目と${ranks[1]}番目`;
       const cumText = cum.join('→');
+      const from = hist ? '左の柱（小さい階級）' : '表の上（小さい階級）';
+      const readText = hist ? `ヒストグラムから度数を読むと、左から ${freqs.join('、')} 人です。` : '';
       return {
-        c, params: { ctx: c.what, start: s0, width: w, freqs }, answerT10: ans, mis,
-        prompt: `下の表は、${c.who}${N}人の${c.what}を度数分布表にまとめたものです。中央値が入っている階級の階級値を求めなさい。`,
-        display: { kind: 'classTable', head: c.head, rows, total: N },
+        c, form: hist ? 'histogram' : 'table', params: { ctx: c.what, start: s0, width: w, freqs, form: hist ? 'histogram' : 'table' }, answerT10: ans, mis,
+        prompt: hist
+          ? `下のヒストグラムは、${c.who}${N}人の${c.what}をまとめたものです。中央値が入っている階級の階級値を求めなさい。`
+          : `下の表は、${c.who}${N}人の${c.what}を度数分布表にまとめたものです。中央値が入っている階級の階級値を求めなさい。`,
+        display: classDisplay(c, s0, w, freqs, hist ? 'histogram' : 'table'),
         hints: [
-          { text: `${N}人の真ん中は、小さいほうから数えて ${rankText} の人です。その人がどの階級に入るかをさがします。度数がいちばん多い階級とは限りません。` },
-          { text: `表の上（小さい階級）から順に度数をたしていくと（累積度数）、${cumText} です。` }
+          { text: `${hist ? HIST_READ : ''}${N}人の真ん中は、小さいほうから数えて ${rankText} の人です。その人がどの階級に入るかをさがします。度数がいちばん多い階級とは限りません。` },
+          { text: `${readText}${from}から順に度数をたしていくと（累積度数）、${cumText} です。` }
         ],
-        solution: `${N}人の真ん中は ${rankText} の人です。表の上（小さい階級）から順に度数をたしていくと（累積度数）${cumText} なので、${rankText}の人は「${rows[ci].label}」の階級に入ります。階級値はその階級のまん中の値なので、（${lo(ci)}＋${lo(ci + 1)}）÷2＝${dec(ans)} です。答えは ${dec(ans)}${c.unit} です。`
+        solution: `${readText}${N}人の真ん中は ${rankText} の人です。${from}から順に度数をたしていくと（累積度数）${cumText} なので、${rankText}の人は「${label(ci)}」の階級に入ります。階級値はその階級のまん中の値なので、（${lo(ci)}＋${lo(ci + 1)}）÷2＝${dec(ans)} です。答えは ${dec(ans)}${c.unit} です。`
+      };
+    }
+    return null;
+  }
+
+  // 相対度数（小数第2位までで割り切れる値。100倍の整数 t100 で持つ）
+  const REL_MAX_FREQ = 11; // ヒストグラムの縦じくが 12 人までに収まるように（1人分の高さを 20px 以上にするため）
+  function genRelFreq(r, form) {
+    const c = pick(r, GROUP_CONTEXTS), hist = form === 'histogram';
+    for (let t = 0; t < 600; t++) {
+      const N = pick(r, [20, 25, 50]), k = N === 50 ? 6 : pick(r, [5, 6]), s0 = pick(r, c.starts), w = c.width;
+      // 山の形になりやすいよう、真ん中の階級ほど選ばれやすくして1人ずつ配る（どの階級も1人以上）
+      const weights = Array.from({ length: k }, (_, i) => Math.min(i + 1, k - i) + 1), W = sum(weights);
+      const freqs = Array(k).fill(1);
+      let guard = 0;
+      while (sum(freqs) < N && guard++ < 2000) {
+        let x = r() * W, i = 0; while (x >= weights[i]) { x -= weights[i]; i++; }
+        if (freqs[i] < REL_MAX_FREQ) freqs[i]++;
+      }
+      if (sum(freqs) !== N) continue;
+      const maxF = Math.max(...freqs), modalSet = freqs.map((f, i) => f === maxF ? i : -1).filter(i => i >= 0);
+      // 聞く階級：いちばん上（最初）といちばん下（最後）の階級、最頻値の階級を避ける。相対度数は 0.05〜0.40
+      const cand = freqs.map((f, i) => i).filter(i => i > 0 && i < k - 1 && !modalSet.includes(i) && freqs[i] * 100 >= N * 5 && freqs[i] * 100 <= N * 40);
+      if (!cand.length) continue;
+      const ci = pick(r, cand), f = freqs[ci];
+      if ((f * 100) % N !== 0) continue; // N は 20・25・50 なので必ず割り切れる（念のため）
+      const ans = (f * 100) / N, cum = cumulative(freqs);
+      const lo = i => s0 + i * w, subject = c.head.split('（')[0];
+      const clsText = `${lo(ci)}${c.unit}以上${lo(ci + 1)}${c.unit}未満`;
+      const mis = [
+        { t100: f * 100, code: 'DATA-REL-FREQ', message: '相対度数は、その階級の度数を全体の人数でわった値だよ。' },
+        { t100: ans * 100, code: 'DATA-REL-PCT', message: '百分率ではなく、全体を1とした割合（小数）で答えよう。' }
+      ];
+      if ((N * 100) % f === 0) mis.push({ t100: (N * 100) / f, code: 'DATA-REL-INV', message: '度数÷全体の人数の順だよ。わられる数はその階級の度数。' });
+      mis.push({ t100: (cum[ci] * 100) / N, code: 'DATA-REL-CUM', message: hist ? 'その階級だけの度数を使おう。左の柱からたさないよ。' : 'その階級だけの度数を使おう。上からたさないよ。' });
+      const fm = hist ? 'histogram' : 'table';
+      return {
+        c, form: fm, answerT100: ans, mis, unit: '', answerForm: 'decimal', difficulty: hist ? 2 : 1,
+        params: { ctx: c.what, start: s0, width: w, freqs, ask: ci, form: fm },
+        prompt: `${hist ? `下のヒストグラムは、${c.who}${N}人の${c.what}をまとめたもの` : `下の表は、${c.who}${N}人の${c.what}を度数分布表にまとめたもの`}です。${subject}が${clsText}の階級の相対度数を求めなさい。小数で答えなさい。`,
+        display: classDisplay(c, s0, w, freqs, fm),
+        hints: [
+          { text: `${hist ? HIST_READ : ''}相対度数＝（その階級の度数）÷（度数の合計）です。度数の合計は ${N} 人です。` },
+          { text: `「${clsText}」の階級の度数は ${f} 人です。${f}÷${N} を計算しよう。` }
+        ],
+        solution: `${hist ? `ヒストグラムで「${clsText}」の柱の高さを読むと、度数は ${f} 人です。` : `表から「${clsText}」の階級の度数は ${f} 人です。`}度数の合計は ${N} 人なので、相対度数は（その階級の度数）÷（度数の合計）＝${f}÷${N}＝${dec2(ans)} です。答えは ${dec2(ans)} です。`
       };
     }
     return null;
@@ -427,6 +499,7 @@
     freq_mean: genFreqMean,
     freq_mode_median: genFreqModeMedian,
     grouped_class: genGroupedClass,
+    rel_freq: genRelFreq,
     reverse_mean: genReverseMean,
     reverse_median_range: genReverseMedianRange,
     transfer: genTransfer
@@ -434,39 +507,62 @@
 
   function canonicalJSON(o) { if (Array.isArray(o)) return `[${o.map(canonicalJSON).join(',')}]`; if (o && typeof o === 'object') return `{${Object.keys(o).sort().map(k => `${JSON.stringify(k)}:${canonicalJSON(o[k])}`).join(',')}}`; return JSON.stringify(o); }
 
-  function makeProblem(templateId, difficulty, seed, retry) {
+  // 表とヒストグラムのどちらで出すか。opts.form が無ければ seed から決める（同じ seed なら同じ形）
+  function formOf(templateId, seed, opts) {
+    if (!FORM_TEMPLATES.includes(templateId)) return null;
+    if (opts && FORMS.includes(opts.form)) return opts.form;
+    return FORMS[hash32(`${seed}|form|${templateId}|${COURSE_ID}`) & 1];
+  }
+  // opts（省略可）: { form: 'table' | 'histogram' }。復習では元の問題の form を渡して同じ形で作り直す
+  function makeProblem(templateId, difficulty, seed, retry, opts) {
     const [tag, diff] = TAG_OF[templateId];
+    const form = formOf(templateId, seed, opts);
     let g = null;
-    for (let k = 0; k < 50 && !g; k++) g = GENERATORS[templateId](rng(hash32(`${seed}|${templateId}|${retry}|${k}|${COURSE_ID}`)));
+    for (let k = 0; k < 50 && !g; k++) g = GENERATORS[templateId](rng(hash32(`${seed}|${templateId}|${retry}|${k}|${COURSE_ID}`)), form);
     if (!g) throw new Error('問題生成に失敗しました。');
-    const answerText = dec(g.answerT10);
+    // 相対度数は 100倍の整数（小数第2位まで）、それ以外は 10倍の整数（小数第1位まで）で持つ
+    const centi = Number.isInteger(g.answerT100);
+    const toText = centi ? dec2 : dec, ansScaled = centi ? g.answerT100 : g.answerT10, scaledOf = m => centi ? m.t100 : m.t10;
+    const answerText = toText(ansScaled);
     // 誤答の見分け：正答と同じ値は除く。同じ値が2つあれば先のものを残す
-    const seen = new Set([g.answerT10]);
-    const misconceptions = g.mis.filter(m => m && Number.isInteger(m.t10) && !seen.has(m.t10) && seen.add(m.t10)).map(m => ({ latex: dec(m.t10), code: m.code, message: m.message }));
+    const seen = new Set([ansScaled]);
+    const misconceptions = g.mis.filter(m => m && Number.isInteger(scaledOf(m)) && !seen.has(scaledOf(m)) && seen.add(scaledOf(m))).map(m => ({ latex: toText(scaledOf(m)), code: m.code, message: m.message }));
     const full = `【解き方】${g.solution}`;
+    const decimalOnly = g.answerForm === 'decimal';
     return {
-      templateId, courseId: COURSE_ID, subskillTag: tag, difficulty: difficulty || diff, seed, rngVersion: RNG_VERSION,
+      templateId, courseId: COURSE_ID, subskillTag: tag, difficulty: g.difficulty || difficulty || diff, seed, rngVersion: RNG_VERSION,
+      form: form || null, answerForm: decimalOnly ? 'decimal' : 'any',
       generatedParams: g.params, fingerprint: `${templateId}:${canonicalJSON(g.params)}`,
-      prompt: g.prompt, display: g.display, unit: g.c.unit,
-      answerT10: g.answerT10, answerLatex: answerText, answerText,
-      answerSpec: { kind: 'number', canonicalValue: answerText, formPolicy: { acceptEquivalentDecimal: true, acceptReducedFraction: true, rejectUnreducedFraction: true, rounding: null } },
+      prompt: g.prompt, display: g.display, unit: g.unit != null ? g.unit : g.c.unit,
+      answerT10: centi ? null : g.answerT10, answerT100: centi ? g.answerT100 : null, answerLatex: answerText, answerText,
+      answerSpec: { kind: 'number', canonicalValue: answerText, formPolicy: decimalOnly
+        ? { form: 'decimal', acceptEquivalentDecimal: true, acceptReducedFraction: false, rejectUnreducedFraction: true, rounding: null }
+        : { acceptEquivalentDecimal: true, acceptReducedFraction: true, rejectUnreducedFraction: true, rounding: null } },
       misconceptions, misconceptionCodes: [...new Set(misconceptions.map(m => m.code))],
       hintSteps: g.hints, hints: [g.hints[0].text, g.hints[1].text, full], workedSolution: full,
       eligibleForD2Mix: true, evidenceYears: [],
       provenance: 'Original generated problem structure with fictional data; no past-exam text, figures, or real data.'
     };
   }
-  function buildSession(sessionSeed) {
-    const used = new Set();
+  // 同じセットの Q7（grouped_class）と Q8（rel_freq）は、必ず一方が表、もう一方がヒストグラム。
+  // opts.histogramTemplate（'grouped_class' | 'rel_freq'）でどちらをヒストグラムにするか指定できる（main.js が回ごとに交互に渡す）。
+  // 指定が無ければ sessionSeed から決める。
+  function histogramTemplateOf(sessionSeed, opts) {
+    if (opts && FORM_TEMPLATES.includes(opts.histogramTemplate)) return opts.histogramTemplate;
+    return FORM_TEMPLATES[hash32(`${sessionSeed}|histogram|${COURSE_ID}`) & 1];
+  }
+  function buildSession(sessionSeed, opts) {
+    const used = new Set(), histT = histogramTemplateOf(sessionSeed, opts);
     return SLOT_PLAN.map(([templateId, , difficulty], index) => {
+      const form = FORM_TEMPLATES.includes(templateId) ? (templateId === histT ? 'histogram' : 'table') : undefined;
       for (let retry = 0; retry < 50; retry++) {
-        const p = makeProblem(templateId, difficulty, hash32(`${sessionSeed}|normal|${index}|${COURSE_ID}`), retry);
+        const p = makeProblem(templateId, difficulty, hash32(`${sessionSeed}|normal|${index}|${COURSE_ID}`), retry, form ? { form } : undefined);
         if (!used.has(p.fingerprint)) { used.add(p.fingerprint); return p; }
       }
       throw new Error('問題生成に失敗しました。');
     });
   }
-  const api = { COURSE_ID, RNG_VERSION, SLOT_PLAN, coverageRequiredGroups, buildSession, makeProblem, hash32, dec, medianT10, meanT10 };
+  const api = { COURSE_ID, RNG_VERSION, SLOT_PLAN, FORM_TEMPLATES, coverageRequiredGroups, buildSession, histogramTemplateOf, makeProblem, hash32, dec, dec2, medianT10, meanT10 };
   if (typeof window !== 'undefined') window.DataQuestions = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 }());

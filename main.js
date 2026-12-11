@@ -5,6 +5,7 @@ var DATA_UNIT_RE = /[぀-ヿ㐀-鿿]|\\text|\\mathrm|[a-wyzA-Z]/;
 function dataStudentLatex(raw) {
   const s = String(raw || '').normalize('NFKC').replace(/[−－ー]/g, '-').replace(/\\[,:;! ]|~/g, '').replace(/\s+/g, '').replace(/\\[dt]frac/g, '\\frac');
   if (/^-?\d+(?:\.\d+)?$/.test(s)) return s;
+  const dv = s.match(/^(-?\d+(?:\.\d+)?)(?:\\div|÷)(\d+(?:\.\d+)?)$/); if (dv) return `${dv[1]}\\div ${dv[2]}`;
   const f = s.match(/^(-?)\\frac\{?(-?\d+)\}?\{?(-?\d+)\}?$/) || s.match(/^(-?)\\frac\{(-?\d+)\}\{(-?\d+)\}$/);
   if (f) return `${f[1]}\\frac{${f[2]}}{${f[3]}}`;
   return null;
@@ -19,14 +20,22 @@ function gradeAnswer(q, raw) {
   if (/~|\\sim(?![A-Za-z])|〜/.test(probe)) return { status: 'unreadable', message: '階級ではなく、1つの数で答えよう。', code: 'INCOMPLETE', raw, studentLatex: null };
   // 「x=23」のように x や = を書いたとき（Q9 は欄の前に「x =」がある）。採点せず書き直しを促す
   if (/[xX]|=/.test(probe.replace(/\\(?:times|text|mathrm)/g, ''))) return { status: 'unreadable', message: q && q.templateId === 'reverse_median_range' ? '「x =」は欄の前に書いてあるよ。数だけを入力しよう。' : '文字や = は入れずに、数だけを入力しよう。', code: 'INCOMPLETE', raw, studentLatex: null };
-  if (DATA_UNIT_RE.test(probe.replace(/\\(?:frac|dfrac|tfrac|placeholder|left|right|cdot|times|div)/g, ''))) return { status: 'unreadable', message: '単位や文字は入れずに、数だけを入力しよう。単位は欄の右に書いてあるよ。', code: 'INCOMPLETE', raw, studentLatex: null };
-  const r = Object.assign({}, GraderCore.gradeNumber(raw, q.answerLatex));
+  const decimalOnly = !!q && q.answerForm === 'decimal';
+  // 相対度数（小数で答える問題）で「20%」のように百分率の記号を付けたとき。採点せず書き直しを促す
+  if (decimalOnly && /%|％/.test(probe)) return { status: 'unreadable', message: '％は付けずに、全体を1とした割合（小数）で答えよう。', code: 'INCOMPLETE', raw, studentLatex: null };
+  if (DATA_UNIT_RE.test(probe.replace(/\\(?:frac|dfrac|tfrac|placeholder|left|right|cdot|times|div)/g, ''))) return { status: 'unreadable', message: q && q.unit ? '単位や文字は入れずに、数だけを入力しよう。単位は欄の右に書いてあるよ。' : '単位や文字は入れずに、数だけを入力しよう。', code: 'INCOMPLETE', raw, studentLatex: null };
+  const r = Object.assign({}, GraderCore.gradeNumber(raw, q.answerLatex, decimalOnly ? { form: 'decimal' } : undefined));
   r.message = GraderCore.message(r) || '';
   if (r.status === 'unreadable' && /spaced/i.test(r.reason || '')) r.message = '数字と数字のあいだに空白が入っているよ。空白を消して書き直そう。';
   else if (r.status === 'unreadable' && !r.message) r.message = '答えを読み取れませんでした。数だけを入力しよう。';
   // 「7÷2」は計算の途中。値が合っていても「あと一歩」にする（÷ を分数と同じに扱う部品の動きをここで分ける）
   if ((r.status === 'correct' || r.status === 'notReduced') && /\\div(?![A-Za-z])|÷/.test(probe)) { r.status = 'notReduced'; r.kind = 'unfinished'; r.message = '計算を最後までして、1つの数で答えよう。'; }
-  if (r.status === 'correct') r.code = '';
+  // 小数で答える問題（相対度数）で、値は合っているが分数・わり算の式で書いたとき。×で採点する
+  if (r.status === 'wrong' && r.reason === 'decimalOnly') {
+    if (/\\div(?![A-Za-z])|÷/.test(probe)) { r.status = 'notReduced'; r.kind = 'unfinished'; r.code = 'UNFINISHED'; r.message = '計算を最後までして、小数で答えよう。'; }
+    else { r.status = 'notReduced'; r.kind = 'notation'; r.code = 'DECIMAL_ONLY'; r.message = '小数で答えよう。'; } // 値は合っている分数：×（書き方）
+  }
+  else if (r.status === 'correct') r.code = '';
   else if (r.status === 'notReduced') { r.code = 'NOT_REDUCED'; r.message = r.message || ''; }
   else if (r.status === 'negDenominator') r.code = 'NEG_DENOMINATOR';
   else if (r.status === 'wrong' && r.reason === 'expression') {
@@ -174,7 +183,13 @@ function followVirtualKeyboard(getTargets) {
     updateHandwritingControls();
   }
   function renderHome() { state.screen = 'HOME'; const list = history(); app.innerHTML = `<section class="home"><div class="home-start"><div><h1><span class="emoji-icon">👹</span> 高校入試対策シリーズ<br>～大問2・代表値・データ読み取り～</h1><button class="primary" id="start">▶ スタート！</button><a class="legal-link" href="legal.html">このアプリについて</a></div></div><aside class="history-card"><h2>学習の履歴</h2><div class="history-list">${list.length ? list.map(x => `<div class="history-item"><time>${esc(x.when)}</time><strong>${x.status === 'clear' ? 'クリア' : x.status === 'interrupted' ? '中断' : '挑戦中'}　${x.score} / ${TOTAL_QUESTIONS}</strong></div>`).join('') : '<p class="empty">まだ記録はありません。</p>'}</div><div class="history-actions"><button class="danger" id="erase">この端末の記録を消す</button></div></aside></section>`; document.getElementById('start').onclick = startNormal; document.getElementById('erase').onclick = () => { if (confirm('このアプリの記録だけを消します。よろしいですか？')) { store.remove(KEYS.course); store.remove(KEYS.history); renderHome(); } }; }
-  function startNormal() { const seed = (Date.now() >>> 0); state = { screen: 'QUESTION', sessionMode: 'normal', questions: Q.buildSession(seed), index: 0, answers: [], round: 0 }; renderQuestion(); }
+  // Q7・Q8 のどちらをヒストグラムにするかは、この端末で回ごとに交互にする（初回は seed から決める）
+  function startNormal() {
+    const seed = (Date.now() >>> 0), prev = data().histogramTemplate, T = Q.FORM_TEMPLATES;
+    const histogramTemplate = T.includes(prev) ? T[1 - T.indexOf(prev)] : Q.histogramTemplateOf(seed);
+    saveCourse({ histogramTemplate });
+    state = { screen: 'QUESTION', sessionMode: 'normal', questions: Q.buildSession(seed, { histogramTemplate }), index: 0, answers: [], round: 0 }; renderQuestion();
+  }
   function mathText(latex) { return `\\(${latex}\\)`; }
   // 正しい答え（数＋単位）。x を答える問題は x= を付ける
   function answerHtml(p) { return `${mathText((p.templateId === 'reverse_median_range' ? 'x=' : '') + p.answerLatex)}<span class="unit-text">${esc(p.unit)}</span>`; }
@@ -185,8 +200,29 @@ function followVirtualKeyboard(getTargets) {
     if (d.kind === 'cards') return `<figure class="data-block"><figcaption>${esc(d.label)}</figcaption><div class="data-cards">${d.values.map(v => `<span class="data-card${v === 'x' ? ' is-unknown' : ''}">${cell(v)}</span>`).join('')}</div></figure>`;
     if (d.kind === 'groups') return `<figure class="data-block"><figcaption>${esc(d.label)}</figcaption>${d.groups.map(g => `<div class="data-group"><span class="group-name">${esc(g.name)}</span><div class="data-cards">${g.values.map(v => `<span class="data-card">${cell(v)}</span>`).join('')}</div></div>`).join('')}</figure>`;
     if (d.kind === 'freqTable') return `<div class="table-wrap"><table class="data-table freq-table"><tbody><tr><th scope="row">${esc(d.valueHead)}</th>${d.values.map(v => `<td>${esc(v)}</td>`).join('')}<td class="total">計</td></tr><tr><th scope="row">${esc(d.freqHead)}</th>${d.freqs.map(f => `<td>${esc(f)}</td>`).join('')}<td class="total">${esc(d.total)}</td></tr></tbody></table></div>`;
+    if (d.kind === 'histogram') return histogramHtml(d);
     if (d.kind === 'classTable') return `<div class="table-wrap"><table class="data-table class-table"><thead><tr><th scope="col">${esc(d.head)}</th><th scope="col">度数（人）</th></tr></thead><tbody>${d.rows.map(rw => `<tr><td>${esc(rw.label)}</td><td>${esc(rw.f)}</td></tr>`).join('')}<tr class="total"><td>計</td><td>${esc(d.total)}</td></tr></tbody></table></div>`;
     return '';
+  }
+  // ヒストグラム（SVG）。横じくの目盛りは階級の境目、縦じくは1人ごとの薄い線。柱の上に度数は書かない（目で読む練習）。
+  // 画面には数を出さないが、読み上げ用に aria-label で度数を伝える。大きさは viewBox で縮む
+  const HIST = { barW: 56, left: 46, right: 58, top: 30, bottom: 34, maxPlot: 240, minUnit: 20, maxUnit: 26 };
+  function histogramHtml(d) {
+    const k = d.freqs.length, maxF = Math.max(...d.freqs);
+    let yMax = maxF + 1; if (yMax % 2) yMax++;
+    const unitPx = Math.max(HIST.minUnit, Math.min(HIST.maxUnit, HIST.maxPlot / yMax)), plotH = unitPx * yMax, plotW = HIST.barW * k;
+    const W = HIST.left + plotW + HIST.right, H = HIST.top + plotH + HIST.bottom, x0 = HIST.left, y0 = HIST.top + plotH;
+    const yStep = yMax <= 12 ? 1 : 2, fx = n => +n.toFixed(2);
+    const lo = i => d.start + i * d.width;
+    const parts = [];
+    for (let v = 1; v <= yMax; v++) { const y = fx(y0 - v * unitPx); parts.push(`<line class="hist-grid" x1="${x0}" y1="${y}" x2="${x0 + plotW}" y2="${y}"/>`); }
+    for (let v = 0; v <= yMax; v += yStep) { const y = fx(y0 - v * unitPx); parts.push(`<line class="hist-tick" x1="${x0 - 5}" y1="${y}" x2="${x0}" y2="${y}"/><text class="hist-num" x="${x0 - 9}" y="${y}" text-anchor="end" dominant-baseline="central">${esc(v)}</text>`); }
+    d.freqs.forEach((f, i) => { if (f > 0) parts.push(`<rect class="hist-bar" x="${x0 + i * HIST.barW}" y="${fx(y0 - f * unitPx)}" width="${HIST.barW}" height="${fx(f * unitPx)}"/>`); });
+    for (let i = 0; i <= k; i++) { const x = x0 + i * HIST.barW; parts.push(`<line class="hist-tick" x1="${x}" y1="${y0}" x2="${x}" y2="${y0 + 5}"/><text class="hist-num" x="${x}" y="${y0 + 20}" text-anchor="middle">${esc(lo(i))}</text>`); }
+    parts.push(`<line class="hist-axis" x1="${x0}" y1="${y0}" x2="${x0 + plotW + 12}" y2="${y0}"/><line class="hist-axis" x1="${x0}" y1="${y0}" x2="${x0}" y2="${HIST.top - 8}"/>`);
+    parts.push(`<text class="hist-unit" x="${x0 + plotW + 16}" y="${y0 + 20}" text-anchor="start">（${esc(d.unit)}）</text><text class="hist-unit" x="${x0}" y="${HIST.top - 14}" text-anchor="middle">（人）</text>`);
+    const aria = `ヒストグラム。横じくは${d.axisLabel}（${d.unit}）、縦じくは人数（人）。` + d.freqs.map((f, i) => `${lo(i)}${d.unit}以上${lo(i + 1)}${d.unit}未満は${f}人`).join('、') + `。合計${d.total}人。`;
+    return `<figure class="data-block histogram-block">${d.note ? `<p class="hist-note">${esc(d.note)}</p>` : ''}<svg class="histogram" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" preserveAspectRatio="xMinYMin meet" role="img" aria-label="${esc(aria)}">${parts.join('')}</svg></figure>`;
   }
   // 生徒の答えの表示（描き直した LaTeX があれば数式で、無ければ MathJax にかけない文字で）
   function studentAnswerHtml(entry) {
@@ -272,22 +308,22 @@ function followVirtualKeyboard(getTargets) {
     const msg = (r.message || view.note) ? `<p class="judge-message">${esc([r.message, view.note].filter(Boolean).map(t => /[。！？!?]$/.test(t) ? t : t + '。').join(''))}</p>` : '';
     box.innerHTML = `<div class="feedback ${view.cls}"><div class="answer-reaction" aria-hidden="true">${view.icon}</div><div><strong>${view.title}</strong>${ok ? '<p>次の問題へ進もう。</p>' : `${msg}<p>あなたの答え：${studentAnswerHtml(entry)}</p><p>正しい答え：${answerHtml(p)}</p><p class="helper">解き方は右の「ヒント・解説」を見よう。</p>`}</div></div><button class="primary" id="next">${state.index + 1 === state.questions.length ? '結果を見る' : '次へ'}</button>`;
     // まちがえたときの解き方は、左の枠に収まるよう右の「ヒント・解説」に出す（ギブアップと同じ場所）
-    if (!ok) { const support = document.getElementById('support-content'); if (support && !support.querySelector('.final-step')) { support.insertAdjacentHTML('beforeend', `<section class="hint-step final-step"><div class="hint-step-heading"><strong>解き方</strong></div><p>${p.workedSolution}</p></section>`); support.lastElementChild.scrollIntoView({ block: 'nearest' }); } }
+    if (!ok) { const support = document.getElementById('support-content'); if (support && !support.querySelector('.final-step')) { support.insertAdjacentHTML('beforeend', `<section class="hint-step final-step"><div class="hint-step-heading"><strong>解き方</strong></div><p>${String(p.workedSolution).replace(/^【解き方】/, '')}</p></section>`); support.lastElementChild.scrollIntoView({ block: 'nearest' }); } }
     focusNext();
     if (followVirtualKeyboard.update) followVirtualKeyboard.update();
     if (ok && window.confetti) confetti({ particleCount: 38, spread: 52, startVelocity: 24, origin: { x: .35, y: .58 }, colors: ['#235a9f', '#64a6e8', '#f4c95d'] });
-    typeset();
+    typeset().then(() => { const n = document.getElementById('next'); if (n) n.scrollIntoView({ block: 'nearest' }); });
   }
   function next() { state.index++; state.index < state.questions.length ? renderQuestion() : finish(); }
-  function finish() { state.screen = 'RESULT'; const score = state.answers.filter(a => a.ok).length; if (state.sessionMode === 'normal') { const failed = state.answers.filter(a => !a.ok).map(a => ({ templateId: a.p.templateId, tag: a.p.subskillTag, difficulty: a.p.difficulty, seed: a.p.seed })); saveCourse({ highest: Math.max(data().highest || 0, score), failed }); const items = [{ when: new Date().toLocaleString('ja-JP'), score, status: score >= PASS_THRESHOLD ? 'clear' : 'challenging' }, ...history()].slice(0,20); store.set(KEYS.history, JSON.stringify({ schemaVersion: 2, items })); if (score >= PASS_THRESHOLD && window.confetti) confetti({ particleCount: 110, spread: 70, origin: { y: .65 } }); } renderResult(score); }
+  function finish() { state.screen = 'RESULT'; const score = state.answers.filter(a => a.ok).length; if (state.sessionMode === 'normal') { const failed = state.answers.filter(a => !a.ok).map(a => ({ templateId: a.p.templateId, tag: a.p.subskillTag, difficulty: a.p.difficulty, seed: a.p.seed, form: a.p.form || null })); saveCourse({ highest: Math.max(data().highest || 0, score), failed }); const items = [{ when: new Date().toLocaleString('ja-JP'), score, status: score >= PASS_THRESHOLD ? 'clear' : 'challenging' }, ...history()].slice(0,20); store.set(KEYS.history, JSON.stringify({ schemaVersion: 2, items })); if (score >= PASS_THRESHOLD && window.confetti) confetti({ particleCount: 110, spread: 70, origin: { y: .65 } }); } renderResult(score); }
   function renderResult(score) { const failures = state.answers.filter(a => !a.ok); const normal = state.sessionMode === 'normal'; app.innerHTML = `<section class="screen"><article class="result-body"><p>${normal ? (score >= PASS_THRESHOLD ? 'クリア！ よくできました。' : 'もう一度、解き方を確かめよう。') : (failures.length ? 'もう一度、まちがいを直そう。' : '復習できました！')}</p><div class="score">${score} / ${state.questions.length}</div><div class="review-list">${state.answers.map((a,i) => `<div class="review-item"><strong class="${a.ok ? 'ok' : 'ng'}">Q${i+1} ${a.mark || (a.ok ? '○' : '×')}</strong><div>あなたの答え：${studentAnswerHtml(a)}</div><div>正答：${answerHtml(a.p)}</div></div>`).join('')}</div><div class="result-actions">${failures.length ? '<button class="primary" id="review">まちがいだけ復習</button>' : ''}<button class="secondary" id="again">もう一度</button><button class="secondary" id="home">ホームへ</button></div></article></section>`; document.getElementById('again').onclick = startNormal; document.getElementById('home').onclick = renderHome; const review = document.getElementById('review'); if (review) review.onclick = startReview; typeset(); }
-  function startReview() { const failed = state.answers.filter(a => !a.ok); const questions = failed.map((a,i) => Q.makeProblem(a.p.templateId, a.p.difficulty, Q.hash32(`${a.p.seed}|review|${state.round}|${i}`), 0)); state = { screen: 'QUESTION', sessionMode: 'review', questions, index: 0, answers: [], round: state.round + 1 }; renderQuestion(); }
+  function startReview() { const failed = state.answers.filter(a => !a.ok); const questions = failed.map((a,i) => Q.makeProblem(a.p.templateId, a.p.difficulty, Q.hash32(`${a.p.seed}|review|${state.round}|${i}`), 0, a.p.form ? { form: a.p.form } : undefined)); state = { screen: 'QUESTION', sessionMode: 'review', questions, index: 0, answers: [], round: state.round + 1 }; renderQuestion(); }
   function quit() { if (state.sessionMode === 'normal' && confirm('中断してホームへ戻りますか？')) { if (!state.answers.length) { renderHome(); return; } const items = [{ when: new Date().toLocaleString('ja-JP'), score: state.answers.filter(a => a.ok).length, status: 'interrupted' }, ...history()].slice(0,20); store.set(KEYS.history, JSON.stringify({ schemaVersion: 2, items })); renderHome(); } else if (state.sessionMode === 'review' && confirm('復習をやめてホームへ戻りますか？')) renderHome(); }
   function renderQuestion() {
     state.screen = 'QUESTION';
     window.scrollTo(0, 0);
     const p = state.questions[state.index], n = state.index + 1, denom = state.questions.length;
-    app.innerHTML = `<section class="screen play"><header class="topbar"><button class="secondary" id="quit">中断</button><h2>${state.sessionMode === 'review' ? 'まちがいだけ復習' : '代表値・データ読み取り'}</h2><strong>Q ${n} / ${denom}</strong></header><div class="progress"><span style="width:${(n - 1) / denom * 100}%"></span></div><div class="work-layout"><article class="problem-card"><p class="question">${esc(p.prompt)}</p>${displayHtml(p.display)}<label for="answer-field">答えを入力</label><div class="answer-line">${p.templateId === 'reverse_median_range' ? `<span class="answer-prefix" aria-hidden="true">${mathText('x=')}</span>` : ''}<div class="input-wrap answer-input-wrap"><math-field id="answer-field" data-answer-field aria-label="答えを数で入力してください"></math-field></div><span class="answer-unit">${esc(p.unit)}</span><div class="tools input-tools"><button class="secondary" id="insert-fraction" type="button">分数</button></div></div><p class="helper">※ 数だけを入力してね（単位は入れなくてよい）。小数でも分数でもよいよ（帯分数は使わない）。</p><div class="tools"><button class="primary" id="submit" disabled>決定</button></div><div id="message"></div></article><aside class="support-card"><h2>ヒント・解説</h2><button class="secondary hint-button" id="hint">ヒント1を見る</button><div class="support-content" id="support-content"><p>資料をよく見ながら、ヒントを順に使おう。</p></div></aside></div></section>`;
+    app.innerHTML = `<section class="screen play"><header class="topbar"><button class="secondary" id="quit">中断</button><h2>${state.sessionMode === 'review' ? 'まちがいだけ復習' : '代表値・データ読み取り'}</h2><strong>Q ${n} / ${denom}</strong></header><div class="progress"><span style="width:${(n - 1) / denom * 100}%"></span></div><div class="work-layout"><article class="problem-card"><p class="question">${esc(p.prompt)}</p>${displayHtml(p.display)}<label for="answer-field">答えを入力</label><div class="answer-line">${p.templateId === 'reverse_median_range' ? `<span class="answer-prefix" aria-hidden="true">${mathText('x=')}</span>` : ''}<div class="input-wrap answer-input-wrap"><math-field id="answer-field" data-answer-field aria-label="答えを数で入力してください"></math-field></div><span class="answer-unit">${esc(p.unit)}</span>${p.answerForm === 'decimal' ? '' : '<div class="tools input-tools"><button class="secondary" id="insert-fraction" type="button">分数</button></div>'}</div><p class="helper">${p.answerForm === 'decimal' ? '※ 数だけを小数で入力してね（分数や％は使わない）。' : '※ 数だけを入力してね（単位は入れなくてよい）。小数でも分数でもよいよ（帯分数は使わない）。'}</p><div class="tools"><button class="primary" id="submit" disabled>決定</button></div><div id="message"></div></article><aside class="support-card"><h2>ヒント・解説</h2><button class="secondary hint-button" id="hint">ヒント1を見る</button><div class="support-content" id="support-content"><p>資料をよく見ながら、ヒントを順に使おう。</p></div></aside></div></section>`;
     document.querySelector('.helper').insertAdjacentHTML('afterend', '<div class="handwriting-tools" role="group" aria-label="手書きメモ"><button class="secondary" id="handwriting-pen" type="button" aria-pressed="false">ペン</button><button class="secondary" id="handwriting-eraser" type="button" aria-pressed="false">消しゴム</button><button class="secondary" id="handwriting-clear" type="button" disabled>全消去</button></div>');
     bindHandwritingControls();
     document.getElementById('quit').onclick = quit;
@@ -303,7 +339,8 @@ function followVirtualKeyboard(getTargets) {
       if (!inserted) { try { field.executeCommand(['insert', latex, { selectionMode: 'placeholder', focus: true }]); } catch (_) {} }
       field.focus();
     };
-    document.getElementById('insert-fraction').onclick = () => insertMath('\\frac{#0}{#?}');
+    const fractionButton = document.getElementById('insert-fraction');
+    if (fractionButton) fractionButton.onclick = () => insertMath('\\frac{#0}{#?}');
     const fields = [...document.querySelectorAll('[data-answer-field]')], submitButton = document.getElementById('submit');
     customElements.whenDefined('math-field').then(() => {
       submitButton.disabled = false;

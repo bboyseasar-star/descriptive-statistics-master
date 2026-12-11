@@ -46,3 +46,15 @@ html.vk-open,html.vk-open body{height:auto;min-height:100%;overflow:auto}html.vk
 .class-table tr.total td{border-top:2px solid #7f98b2}.class-table tr.total td:first-child{text-align:center}.class-table td:last-child{text-align:right;padding-right:22px}.class-table tbody tr:not(.total):nth-child(even) td{background:#f8fafc}
 .answer-unit{color:var(--muted)}
 @media (max-width:760px){.freq-table th{white-space:normal;width:4.2em;line-height:1.25;padding:6px;font-size:.88em}.freq-table td{padding:6px 2px;min-width:32px}.data-group{flex-direction:column;align-items:flex-start;gap:6px}.data-group+.data-group{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}.data-cards{gap:6px}.data-card{min-width:48px}}
+/* ===== ヒストグラム（Q7・Q8。main.js の histogramHtml が SVG で描く。viewBox で縮む） ===== */
+.histogram-block{margin:4px 0 10px}.hist-note{margin:0 0 6px;font-size:.92rem;color:var(--muted);font-weight:700;line-height:1.5}
+.histogram{display:block;width:auto;max-width:100%;height:auto;max-height:46vh;overflow:visible}
+.hist-bar{fill:#9fc2ea;stroke:var(--primary-hover);stroke-width:1.6}
+.hist-grid{stroke:#dbe5ef;stroke-width:1}.hist-axis{stroke:var(--ink);stroke-width:1.6}.hist-tick{stroke:var(--ink);stroke-width:1.2}
+.hist-num{font-family:var(--font);font-size:14px;font-weight:700;fill:var(--ink);font-variant-numeric:tabular-nums}.hist-unit{font-family:var(--font);font-size:13px;font-weight:700;fill:var(--muted)}
+@media (max-height:820px){.histogram{max-height:40vh}.hist-note{font-size:.86rem;margin-bottom:4px}.problem-card:has(#message .feedback) .hist-note{display:none}}
+/* 判定のあと（誤答の一言が2行になっても）「次へ」が枠の中に入るよう、図を少し縮める */
+@media (max-height:820px){.problem-card:has(#message .feedback) .histogram{max-height:31vh}}
+/* QA（2026-12-11）：目盛り線を少し濃く、タブレット幅で数字を大きく */
+.hist-grid{stroke:#c9d6e3}
+@media (min-width:761px) and (max-width:1024px){.hist-num{font-size:16px}}
